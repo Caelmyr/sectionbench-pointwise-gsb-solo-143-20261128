@@ -206,8 +206,22 @@ const editable = {
   profile:[['step','采样间距 px',4],['width','平行采样宽 px',1]],
   grain:[['minimum','最小颗粒像素',12]], porosity:[['minimum','最小孔隙像素',18]],
   count:[['step','格距 px',35]], extinction:[['radius','点读半径 px',4],['dark_limit','近暗判断值',0.2]],
-  'rim-survey':[['width','分析边带宽 px',8]], 'focus-sweep':[['cells','分格数',5]]
+  'rim-survey':[['width','分析边带宽 px',8]], 'focus-sweep':[['cells','分格数',5]],
+  'focus-band':[['panes','横向窗口数',4],['threshold','最低焦面锐度',0.02],['minimum_visible','最少可见份额',0.75],
+                ['max_depth_step','相邻窗允许焦高差 μm',8]],
+  'seam-check':[['min_delta','最小亮差（0-1）',0.1]]
 };
+const FRAME_DEPTH_TOOLS=new Set(['focus-sweep','focus-band','seam-check']);
+function frameToolDefaults(operation, checked) {
+  return checked.map((input,i)=>{
+    const row=input.closest('label');
+    if (!FRAME_DEPTH_TOOLS.has(operation)) return {scan:input.value};
+    const depth=Number(row.querySelector('[name=frame-depth]')?.value ?? i*4);
+    const dx=Number(row.querySelector('[name=frame-dx]')?.value ?? 0);
+    const dy=Number(row.querySelector('[name=frame-dy]')?.value ?? 0);
+    return {scan:input.value,depth:Number.isFinite(depth)?depth:i*4,offset:[Number.isFinite(dx)?dx:0,Number.isFinite(dy)?dy:0]};
+  });
+}
 function configureTool() {
   const operation=$('tool').value;
   const tool=state.catalog[operation];
@@ -221,12 +235,20 @@ function configureTool() {
   if (tool.input==='frames') {
     const available = state.slide.views.filter(row=>!['extinction','polar-contrast'].includes(operation)||row.lighting==='xpl');
     const element=el('div',null,{className:'checks frame-picks'});
-    for (const row of available) {
-      const input=el('input',null,{type:'checkbox',name:'frame',value:row.id,checked:operation==='focus-sweep'||row.field===scan.field});
+    const withDepth=FRAME_DEPTH_TOOLS.has(operation);
+    available.forEach((row,i)=>{
+      const input=el('input',null,{type:'checkbox',name:'frame',value:row.id,
+        checked:['focus-sweep','focus-band','seam-check'].includes(operation)||row.field===scan.field});
       const label=el('label',row.title);
       label.prepend(input);
+      if (withDepth) {
+        const depth=field('焦高 μm','frame-depth',{type:'number',value:i*4,step:'any',className:'frame-number'});
+        const dx=field('横移 px','frame-dx',{type:'number',value:0,step:'any',className:'frame-number'});
+        const dy=field('纵移 px','frame-dy',{type:'number',value:0,step:'any',className:'frame-number'});
+        label.append(depth,dx,dy);
+      }
       element.append(label);
-    }
+    });
     fields.unshift(element);
   }
   if (operation==='rim-survey') fields.unshift(field('颗粒标注','mark',{values:Object.fromEntries(state.view.marks.map(mark=>[mark.id,mark.label]))}));
@@ -246,6 +268,12 @@ function refreshParameters() {
     const suggested=[[left+3,top+3],middle,[right-4,bottom-4]];
     defaults.points=state.points.length>=(operation==='contact'?3:2)?state.points:suggested;
   }
+  if (operation==='seam-check') {
+    defaults.points=state.points.length>=2?state.points.slice(0,2):[[Math.floor((left+right)/2)-8,middle[1]],[Math.floor((left+right)/2)+8,middle[1]]];
+    defaults.band_result={seams:[]};
+    defaults.seam=0;
+  }
+  if (operation==='focus-band') defaults.objective='sharpness';
   if (operation==='radial') defaults.center=state.points[0] || middle;
   if (mode==='pair') {
     defaults.other=$('tool-fields').querySelector('[name=other]')?.value || '';
@@ -253,7 +281,7 @@ function refreshParameters() {
   }
   if (mode==='frames') {
     const selection=[...$('tool-fields').querySelectorAll('input[name=frame]:checked')];
-    defaults.frames=selection.map((input,i)=>operation==='focus-sweep'?{scan:input.value,depth:i*4}:{scan:input.value});
+    defaults.frames=frameToolDefaults(operation,selection);
   }
   if (mode==='panes'||mode==='photos') {
     defaults[mode]=state.slide.views.slice(0,3).map((record,i)=>({scan:record.id,region:regionFor(record,130),...(mode==='photos'?{offset:[i*185,0]}:{})}));
