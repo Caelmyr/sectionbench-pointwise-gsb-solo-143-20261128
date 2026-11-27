@@ -206,7 +206,9 @@ const editable = {
   profile:[['step','采样间距 px',4],['width','平行采样宽 px',1]],
   grain:[['minimum','最小颗粒像素',12]], porosity:[['minimum','最小孔隙像素',18]],
   count:[['step','格距 px',35]], extinction:[['radius','点读半径 px',4],['dark_limit','近暗判断值',0.2]],
-  'rim-survey':[['width','分析边带宽 px',8]], 'focus-sweep':[['cells','分格数',5]]
+  'rim-survey':[['width','分析边带宽 px',8]], 'focus-sweep':[['cells','分格数',5]],
+  'outline-consensus':[['minimum_coverage','最低原照覆盖比例',0.5],['cap','候选轮廓上限',12]],
+  'interval-grading':[['edges','尺寸分档边界（逗号分隔）','10,20,40,80','tool-text']]
 };
 function configureTool() {
   const operation=$('tool').value;
@@ -216,7 +218,8 @@ function configureTool() {
   $('tool-help').textContent=tool.help;
   const scan=state.view.scan;
   const others=state.slide.views.filter(row=>row.id!==scan.id);
-  const fields=(editable[operation]||[]).map(([key,label,value])=>field(label,key,{type:'number',value,step:'any',className:'tool-number'}));
+  const fields=(editable[operation]||[]).map(([key,label,value,extra])=>
+    field(label,key,extra?{className:extra}:{type:'number',value,step:'any',className:'tool-number'}));
   if (tool.input==='pair') fields.unshift(field('对照原照','other',{values:Object.fromEntries(others.map(row=>[row.id,row.title])),className:'pair-select'}));
   if (tool.input==='frames') {
     const available = state.slide.views.filter(row=>!['extinction','polar-contrast'].includes(operation)||row.lighting==='xpl');
@@ -230,6 +233,16 @@ function configureTool() {
     fields.unshift(element);
   }
   if (operation==='rim-survey') fields.unshift(field('颗粒标注','mark',{values:Object.fromEntries(state.view.marks.map(mark=>[mark.id,mark.label]))}));
+  if (operation==='outline-consensus') {
+    fields.unshift(field('保颗粒目标','objective',{values:{area:'保住总实拍颗粒面积',count:'保住可数颗粒更多'}}));
+    const checks=el('div',null,{className:'checks'});
+    for (const mark of state.view.marks.filter(m=>!['damage','control'].includes(m.material))) {
+      const label=el('label',`${mark.label}（${marks[mark.material]||mark.material}）`);
+      label.prepend(el('input',null,{type:'checkbox',name:'candidate',value:mark.id}));
+      checks.append(label);
+    }
+    fields.unshift(checks);
+  }
   $('tool-fields').replaceChildren(...fields);
   refreshParameters();
 }
@@ -260,6 +273,15 @@ function refreshParameters() {
   }
   if (operation==='references') defaults.patches=[{name:'参比一',box:[left,top,middle[0],middle[1]]},{name:'参比二',box:[middle[0],middle[1],right,bottom]}];
   if (operation==='rim-survey') defaults.mark=$('tool-fields').querySelector('[name=mark]')?.value || '';
+  if (operation==='outline-consensus') {
+    defaults.objective=$('tool-fields').querySelector('[name=objective]')?.value || 'area';
+    defaults.marks=[...$('tool-fields').querySelectorAll('input[name=candidate]:checked')].map(input=>input.value);
+  }
+  if (operation==='interval-grading') {
+    const raw=$('tool-fields').querySelector('[name=edges]')?.value || '';
+    defaults.edges=raw.split(',').map(item=>Number(item.trim())).filter(item=>Number.isFinite(item));
+    defaults.consensus={adopted_marks:[]};
+  }
   for (const input of document.querySelectorAll('.tool-number')) if (input.value !== '') defaults[input.name]=Number(input.value);
   $('params').value=JSON.stringify(defaults,null,2);
 }

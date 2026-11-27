@@ -311,3 +311,160 @@ def size_classes(view: View,args: dict) -> Reading:
                                                                        "diameter":row["equivalent_diameter"]} for row in complete]}
     return Reading(report,{"image":Export.image(picture,"grain-size-distribution.png","完整颗粒的尺寸级配"),
                            "table":_shape_table(rows,units)})
+
+
+@dataclass(frozen=True)
+class IntervalPlan:
+    selection: Selection
+    adopted: tuple[str,...]
+    edges: tuple[float,...]
+
+    @classmethod
+    def read(cls,args,view):
+        selection=Selection.read(args,view.size,min_side=12,budget=1_600_000)
+        payload=args.get("consensus")
+        need(isinstance(payload,dict),"需提供已保存的重叠轮廓去重成果")
+        raw_marks=payload.get("adopted_marks")
+        need(isinstance(raw_marks,list) and bool(raw_marks),"去重成果里没有采用轮廓")
+        adopted=tuple(key(item,"采用轮廓编号") for item in raw_marks)
+        need(len(adopted)==len(set(adopted)),"采用轮廓编号重复")
+        raw_edges=list_of(args.get("edges"),"尺寸分档边界",2,51)
+        edges=tuple(number(value,"尺寸分档边界",0,10**9) for value in raw_edges)
+        need(all(hi>lo for lo,hi in zip(edges,edges[1:])),"尺寸分档边界须严格递增")
+        return cls(selection,adopted,edges)
+
+
+def _equiv_diameter(pixels: float, units: Units) -> float:
+    return 2*sqrt(max(pixels,0)*units.area/pi)
+
+
+def _bin_span(lower_d: float, upper_d: float, edges: tuple[float,...]) -> tuple[int | None,bool]:
+    # 左闭右开；下界落到某档且上界未越过该档上沿才计入，否则进待复核。
+    if upper_d<edges[0] or lower_d>edges[-1]:
+        return None,True
+    # 零宽度区间恰好压在内部分档边上，归入以该边为下沿的档（右开约定）。
+    if lower_d==upper_d and lower_d in edges:
+        idx=int(np.searchsorted(edges,lower_d,side="left"))
+        return (idx,False) if idx<len(edges)-1 else (None,True)
+    lo_idx=int(np.searchsorted(edges,lower_d,side="right")-1)
+    hi_idx=int(np.searchsorted(edges,upper_d,side="left")-1)
+    if 0<=lo_idx<len(edges)-1 and lo_idx==hi_idx and upper_d<edges[lo_idx+1]:
+        return lo_idx,False
+    return None,True
+
+
+def _interval_rows(view,tile,plan,units):
+    lookup={record["id"]:(record,mark) for record,mark in view.shape_marks(plan.selection.omitted)}
+    missing=[identity for identity in plan.adopted if identity not in lookup]
+    need(not missing,"采用轮廓中有未登记或已停用的标注")
+    rows=[]
+    for identity in plan.adopted:
+        record,mark=lookup[identity]
+        region=tile.region.extent(mark.rect)
+        need(region is not None,"采用轮廓不在取样窗内")
+        span=np.s_[region.top-tile.region.top:region.bottom-tile.region.top,
+                   region.left-tile.region.left:region.right-tile.region.left]
+        planned=mark.mask(region)
+        observed=planned&tile.where[span]
+        seen_px=int(observed.sum())
+        planned_px=int(planned.sum())
+        need(seen_px>0,f"轮廓 {record['label']} 在取样窗内没有实拍像点")
+        lower_d=_equiv_diameter(seen_px,units)
+        upper_d=_equiv_diameter(planned_px,units)
+        index,review=_bin_span(lower_d,upper_d,plan.edges)
+        ys,xs=np.nonzero(observed)
+        center={"x":round(float(xs.mean()+region.left),3),"y":round(float(ys.mean()+region.top),3)} if len(xs) else None
+        rows.append({"id":identity,"label":record["label"],"material":mark.material,"center":center,
+                     "observed_px":seen_px,"planned_px":planned_px,
+                     "missing_px":planned_px-seen_px,
+                     "observed_fraction":round(seen_px/max(planned_px,1),7),
+                     "observed_area":round(seen_px*units.area,6),
+                     "planned_area":round(planned_px*units.area,6),
+                     "diameter_lower":round(lower_d,6),"diameter_upper":round(upper_d,6),
+                     "bin_index":None if review else index+1,
+                     "bin_lower":None if review else round(plan.edges[index],6),
+                     "bin_upper":None if review else round(plan.edges[index+1],6),
+                     "in_review":review})
+    return rows
+
+
+def _interval_table(rows,units):
+    buffer=StringIO(newline="")
+    writer=csv.writer(buffer)
+    writer.writerow(["mark id","label","material","observed px","planned px","missing px","coverage",
+                     f"observed area {units.unit}2",f"full area {units.unit}2",
+                     f"diameter lower {units.unit}",f"diameter upper {units.unit}",
+                     "bin index","bin lower","bin upper","review"])
+    for row in rows:
+        writer.writerow([row["id"],row["label"],row["material"],row["observed_px"],row["planned_px"],
+                         row["missing_px"],row["observed_fraction"],row["observed_area"],row["planned_area"],
+                         row["diameter_lower"],row["diameter_upper"],row["bin_index"],
+                         row["bin_lower"],row["bin_upper"],"review" if row["in_review"] else ""])
+    return Export(buffer.getvalue().encode(),"text/csv","interval-grain-grading.csv","轮廓等效直径上下界与分档归属")
+
+
+def _interval_art(view,tile,rows,edges,plan):
+    frame=as_rgba(tile.raw,tile.raw_support).convert("RGBA")
+    overlay=Image.new("RGBA",frame.size)
+    sheet=np.zeros((*tile.shape,4),dtype=np.uint8)
+    # 待复核轮廓用暖色，已入档轮廓用绿色；缺照区用深蓝提示。
+    sheet[~tile.where]=(72,84,104,120)
+    lookup={record["id"]:mark for record,mark in view.shape_marks(plan.selection.omitted)}
+    palette=((110,196,143),(213,164,88),(139,161,212),(203,121,108),(190,150,190),
+             (153,174,115),(98,166,187),(214,191,121),(119,180,158),(176,141,245))
+    for row in rows:
+        mark=lookup.get(row["id"])
+        if mark is None:
+            continue
+        region=tile.region.extent(mark.rect)
+        if region is None:
+            continue
+        span=np.s_[region.top-tile.region.top:region.bottom-tile.region.top,
+                   region.left-tile.region.left:region.right-tile.region.left]
+        tint=(214,124,107) if row["in_review"] else palette[(row["bin_index"]-1)%len(palette)]
+        sheet[span][mark.mask(region)]=(*tint,104)
+    overlay=Image.alpha_composite(overlay,Image.fromarray(sheet))
+    diagram=Image.alpha_composite(frame,overlay)
+    pen=ImageDraw.Draw(diagram)
+    for row in rows:
+        color="#e08a76" if row["in_review"] else "#6fd09c"
+        center=row["center"]
+        if center is None:
+            continue
+        pen.text((center["x"]-tile.region.left+3,center["y"]-tile.region.top),
+                 (f"{row['label'][:14]} · 复核" if row["in_review"] else f"{row['label'][:14]} · {row['bin_index']}档"),
+                 font=font(11),fill=color,stroke_width=1,stroke_fill=(30,40,34,235))
+    pen.text((8,8),f"轮廓 {len(rows)} 条 · 入档 {sum(not r['in_review'] for r in rows)} 条 · "
+                   f"待复核 {sum(r['in_review'] for r in rows)} 条 · {len(edges)-1} 档",
+             font=font(13),fill="#f3e6c2",stroke_width=1,stroke_fill=(30,40,34,235))
+    return diagram
+
+
+def interval_grading(view: View,args: dict) -> Reading:
+    plan=IntervalPlan.read(args,view)
+    tile=view.plane(plan.selection)
+    units=Units.of(view)
+    rows=_interval_rows(view,tile,plan,units)
+    classes=[]
+    for i,(lo,hi) in enumerate(zip(plan.edges,plan.edges[1:])):
+        members=[row for row in rows if row["bin_index"]==i+1]
+        classes.append({"index":i+1,"lower":round(float(lo),6),"upper":round(float(hi),6),
+                        "count":len(members),
+                        "observed_area":round(sum(row["observed_area"] for row in members),6),
+                        "planned_area":round(sum(row["planned_area"] for row in members),6)})
+    review=[row for row in rows if row["in_review"]]
+    picture=_interval_art(view,tile,rows,plan.edges,plan)
+    # 名称只进图件与 CSV；JSON 只保留存档稳定的标注编号与几何量，保证重算一致。
+    stable_keys=("id","material","center","observed_px","planned_px","missing_px","observed_fraction",
+                 "observed_area","planned_area","diameter_lower","diameter_upper",
+                 "bin_index","bin_lower","bin_upper","in_review")
+    report={"scope":tile.region.serial(),"unit":units.unit,"mode":"interval",
+            "edges":[round(float(edge),6) for edge in plan.edges],
+            "adopted_marks":list(plan.adopted),"grains":len(rows),
+            "graded":len(rows)-len(review),"in_review":len(review),
+            "classes":classes,
+            "review_rows":[{"id":r["id"],"diameter_lower":r["diameter_lower"],
+                            "diameter_upper":r["diameter_upper"]} for r in review],
+            "regions":[{key:row[key] for key in stable_keys} for row in rows]}
+    return Reading(report,{"image":Export.image(picture,"interval-grain-grading.png","轮廓等效直径上下界分档"),
+                           "table":_interval_table(rows,units)})

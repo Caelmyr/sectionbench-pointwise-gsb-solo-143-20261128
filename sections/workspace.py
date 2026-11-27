@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Callable
 import numpy as np
 
-from . import aberration, archive, boundaries, chromatics, counting, illumination, mapping, modal_regions
+from . import aberration, archive, boundaries, chromatics, consensus, counting, illumination, mapping, modal_regions
 from . import montage, morphometry, orientation, particles, polar, preparation, profiles, radial, registration, resolution, spectrum
 from .common import Asset, Page, Problem, Revision, digest, key, list_of, need, object_of, option, string
 from .context import Reading, View, sample_point
@@ -54,6 +54,8 @@ TOOLS={
  "modal-transect":Tool("组分横截带","颗粒","沿一个方向检查组分变化和无证区",modal_regions.transect),
  "morphometry":Tool("原照颗粒形状","颗粒","核对实拍边界和包络尺寸",morphometry.morphometry),
  "size-classes":Tool("完整颗粒级配","颗粒","按可测实拍颗粒的等效直径计级配",morphometry.size_classes),
+ "outline-consensus":Tool("重叠轮廓去重","颗粒","同点只用一条轮廓，按实拍面积或可数颗粒选不冲突轮廓组",consensus.consensus),
+ "interval-grading":Tool("去重轮廓级配","颗粒","用去重轮廓的等效直径上下界归入同一尺寸档，跨档留复核",morphometry.interval_grading),
  "spatial-spectrum":Tool("空间纹理谱","颗粒","实拍窗口频率纹理、方向与遮挡响应",spectrum.spectrum),
  "alignment":Tool("同场刻痕配准","比对","用原照对应点拟合、比色及像点回查",registration.compare,"pair",True),
  "light-difference":Tool("复扫亮度对照","比对","手填原像位移，分别统计可共同读到的亮度",registration.direct_compare,"pair",True),
