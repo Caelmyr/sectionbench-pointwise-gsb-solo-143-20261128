@@ -7,7 +7,7 @@ import numpy as np
 
 from . import aberration, archive, boundaries, chromatics, counting, illumination, mapping, modal_regions
 from . import montage, morphometry, orientation, particles, polar, preparation, profiles, radial, registration, resolution, spectrum
-from .common import Asset, Page, Problem, Revision, digest, key, list_of, need, object_of, option, string
+from .common import Asset, Page, Problem, Revision, digest, key, list_of, need, number, object_of, option, string
 from .context import Reading, View, sample_point
 from .geometry import Point, Rect
 from .models import Calibration, Exposure, RegionMark, point_fields, probe_fields, review_fields, scan_fields, slide_fields
@@ -237,10 +237,14 @@ class Workspace:
         action=record["operation"]
         need(self._tool(action).probe,"此成果没有原照反查",status=404)
         if action=="board":
+            views=self._snapshot_views(record["sources"])
+            diameter=raw.get("diameter_mm")
+            if diameter is not None:
+                return montage.disk_check(record["payload"],point,
+                                          number(diameter,"测光纸点直径 mm",0.1,100),views)
             answer=montage.location(record["payload"],point)
             if answer["original"]:
-                v=self._snapshot_views(record["sources"])[answer["scan"]]
-                answer["evidence"]=sample_point(v,Point.read(answer["original"]),2,True)
+                answer["evidence"]=sample_point(views[answer["scan"]],Point.read(answer["original"]),2,True)
             return answer
         views=self._snapshot_views(record["sources"])
         main=views[record["scan"]]

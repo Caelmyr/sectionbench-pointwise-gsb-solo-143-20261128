@@ -206,7 +206,12 @@ const editable = {
   profile:[['step','采样间距 px',4],['width','平行采样宽 px',1]],
   grain:[['minimum','最小颗粒像素',12]], porosity:[['minimum','最小孔隙像素',18]],
   count:[['step','格距 px',35]], extinction:[['radius','点读半径 px',4],['dark_limit','近暗判断值',0.2]],
-  'rim-survey':[['width','分析边带宽 px',8]], 'focus-sweep':[['cells','分格数',5]]
+  'rim-survey':[['width','分析边带宽 px',8]], 'focus-sweep':[['cells','分格数',5]],
+  board:[['paper','纸张',null,'select',{a4:'A4',a5:'A5',letter:'Letter'}],
+    ['orientation','纸向',null,'select',{landscape:'横向',portrait:'纵向'}],
+    ['objective','选版目标',null,'select',{magnification:'共同倍率最大',order:'反序对最少'}],
+    ['gap','图间间隔 mm',3.5],['type_width','版心宽 mm',null],['type_height','版心高 mm',null],
+    ['proof','印样量尺 mm',20],['margin','页边 mm',11],['dpi','目标 DPI',144]]
 };
 function configureTool() {
   const operation=$('tool').value;
@@ -216,7 +221,9 @@ function configureTool() {
   $('tool-help').textContent=tool.help;
   const scan=state.view.scan;
   const others=state.slide.views.filter(row=>row.id!==scan.id);
-  const fields=(editable[operation]||[]).map(([key,label,value])=>field(label,key,{type:'number',value,step:'any',className:'tool-number'}));
+  const fields=(editable[operation]||[]).map(([key,label,value,kind,choices]) => choices
+    ? field(label,key,{values:choices,className:'tool-choice'})
+    : field(label,key,{type:'number',value:value??'',step:'any',className:'tool-number'}));
   if (tool.input==='pair') fields.unshift(field('对照原照','other',{values:Object.fromEntries(others.map(row=>[row.id,row.title])),className:'pair-select'}));
   if (tool.input==='frames') {
     const available = state.slide.views.filter(row=>!['extinction','polar-contrast'].includes(operation)||row.lighting==='xpl');
@@ -258,9 +265,24 @@ function refreshParameters() {
   if (mode==='panes'||mode==='photos') {
     defaults[mode]=state.slide.views.slice(0,3).map((record,i)=>({scan:record.id,region:regionFor(record,130),...(mode==='photos'?{offset:[i*185,0]}:{})}));
   }
+  if (operation==='board') {
+    defaults.mode='physical';
+    const sameField=new Map();
+    for (const record of state.slide.views) {
+      const group=sameField.get(record.field)||[];
+      group.push(record); sameField.set(record.field,group);
+    }
+    for (const group of sameField.values()) {
+      if (group.length>=2 && new Set(group.map(r=>r.lighting)).size>=2) {
+        defaults.pair=[group[0].id,group.find(r=>r.lighting!==group[0].lighting).id];
+        break;
+      }
+    }
+  }
   if (operation==='references') defaults.patches=[{name:'参比一',box:[left,top,middle[0],middle[1]]},{name:'参比二',box:[middle[0],middle[1],right,bottom]}];
   if (operation==='rim-survey') defaults.mark=$('tool-fields').querySelector('[name=mark]')?.value || '';
-  for (const input of document.querySelectorAll('.tool-number')) if (input.value !== '') defaults[input.name]=Number(input.value);
+  for (const input of document.querySelectorAll('input.tool-number')) if (input.value !== '') defaults[input.name]=Number(input.value);
+  for (const choice of document.querySelectorAll('select.tool-choice')) if (choice.value !== '') defaults[choice.name]=choice.value;
   $('params').value=JSON.stringify(defaults,null,2);
 }
 function installTools() {
@@ -318,9 +340,18 @@ function renderReading(container,title,payload,assets,resultId=null,resultProbe=
   if (links.children.length) container.append(links);
   if (resultProbe) {
     const button=el('button','输入坐标回查原照',{type:'button',className:'button'});
-    button.addEventListener('click',()=>dialog('成果像点回查',[field('像点 X','x',{type:'number',step:'any',required:true}),field('像点 Y','y',{type:'number',step:'any',required:true})],async data=>{
-      show(observed,await json(`${recordPath(resultId)}/point`,'POST',{point:[Number(data.get('x')),Number(data.get('y'))]}));
-    },'读取'));
+    button.addEventListener('click',()=>{
+      const probeFields=[field('像点 X','x',{type:'number',step:'any',required:true}),
+        field('像点 Y','y',{type:'number',step:'any',required:true})];
+      if (state.record?.result.operation==='board')
+        probeFields.push(field('测光纸点直径 mm（留空只回查单点）','diameter_mm',{type:'number',min:0.1,max:100,step:'any'}));
+      dialog('成果像点回查',probeFields,async data=>{
+        const payload={point:[Number(data.get('x')),Number(data.get('y'))]};
+        const diameter=data.get('diameter_mm');
+        if (diameter!=='' && diameter!==null) payload.diameter_mm=Number(diameter);
+        show(observed,await json(`${recordPath(resultId)}/point`,'POST',payload));
+      },'读取');
+    });
     container.append(button);
   }
   container.append(observed);
