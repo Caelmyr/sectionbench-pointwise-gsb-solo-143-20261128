@@ -50,6 +50,7 @@ TOOLS={
  "fabric":Tool("片理方向图","颗粒","按实拍局部纹理和可信度测方向",orientation.field),
  "marked-axis":Tool("已画颗粒轴向","颗粒","从原像覆盖面积得标注颗粒方向",orientation.length_classes),
  "count":Tool("岩相点计数","颗粒","原图支持的系统或分层取样，保留人工分类",counting.grid),
+ "zoned-count":Tool("分带点计数","颗粒","整图同一格网跨重叠矿相带留点，按面积份额汇标本组成",counting.zoned_grid),
  "modal":Tool("岩相组分网格","颗粒","从已有原照标注量分布、接触和未测区",modal_regions.modal),
  "modal-transect":Tool("组分横截带","颗粒","沿一个方向检查组分变化和无证区",modal_regions.transect),
  "morphometry":Tool("原照颗粒形状","颗粒","核对实拍边界和包络尺寸",morphometry.morphometry),
@@ -257,15 +258,21 @@ class Workspace:
 
     def sample_lists(self, ident: str) -> dict:
         result=self.db.result(ident)
-        need(result["operation"]=="count","该成果不是点计数")
+        need(result["operation"] in ("count","zoned-count"),"该成果不是点计数")
         samples=self.db.sample_points(ident)
+        if result["operation"]=="zoned-count":
+            plan=result["payload"]["plan"]
+            return {"points":counting.attach_zones(samples,plan),
+                    "summary":counting.zone_summary(samples,plan),"version":result["revision"]}
         return {"points":samples,"summary":counting.summarize(samples),"version":result["revision"]}
 
     def sample_review(self, ident: str, raw: dict) -> dict:
         return self.db.change_sample(ident,point_fields(raw),Revision.expected(raw.get("revision")))
 
     def count_csv(self, ident: str):
-        return counting.report_table(self.sample_lists(ident)["points"])
+        result=self.db.result(ident)
+        plan=result["payload"].get("plan") if result["operation"]=="zoned-count" else None
+        return counting.report_table(self.sample_lists(ident)["points"],plan)
 
     def archive(self, slide: str,raw: dict):
         return archive.create(self.db,slide,raw)

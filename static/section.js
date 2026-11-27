@@ -205,7 +205,7 @@ const editable = {
   illumination:[['rows','行数',6],['columns','列数',8]], histogram:[['bins','分箱',64]], focus:[['cells','分格数',5]],
   profile:[['step','采样间距 px',4],['width','平行采样宽 px',1]],
   grain:[['minimum','最小颗粒像素',12]], porosity:[['minimum','最小孔隙像素',18]],
-  count:[['step','格距 px',35]], extinction:[['radius','点读半径 px',4],['dark_limit','近暗判断值',0.2]],
+  count:[['step','格距 px',35]], 'zoned-count':[['step','格距 px',35]], extinction:[['radius','点读半径 px',4],['dark_limit','近暗判断值',0.2]],
   'rim-survey':[['width','分析边带宽 px',8]], 'focus-sweep':[['cells','分格数',5]]
 };
 function configureTool() {
@@ -259,6 +259,14 @@ function refreshParameters() {
     defaults[mode]=state.slide.views.slice(0,3).map((record,i)=>({scan:record.id,region:regionFor(record,130),...(mode==='photos'?{offset:[i*185,0]}:{})}));
   }
   if (operation==='references') defaults.patches=[{name:'参比一',box:[left,top,middle[0],middle[1]]},{name:'参比二',box:[middle[0],middle[1],right,bottom]}];
+  if (operation==='zoned-count') {
+    const step=Number($('tool-fields').querySelector('[name=step]')?.value)||35;
+    const picks=state.view.marks.filter(mark=>mark.enabled).slice(0,3);
+    const share=picks.length?Math.round(100/picks.length)/100:1;
+    defaults.zones=picks.map((mark,i)=>({mark:mark.id,name:mark.label,minimum:30,share:i===0?Math.round((1-share*(picks.length-1))*100)/100:share}));
+    defaults.origins=[[0,0],[step/2,0],[0,step/2],[step/2,step/2],[step/3,2*step/3]].map(pair=>pair.map(v=>Math.round(v*100)/100));
+    defaults.preference='balance';
+  }
   if (operation==='rim-survey') defaults.mark=$('tool-fields').querySelector('[name=mark]')?.value || '';
   for (const input of document.querySelectorAll('.tool-number')) if (input.value !== '') defaults[input.name]=Number(input.value);
   $('params').value=JSON.stringify(defaults,null,2);
@@ -362,7 +370,7 @@ async function openResult(id) {
     historyDetails.append(el('summary','复核历程'),el('pre',JSON.stringify({reviews:history,notes},null,2)));
     record.append(historyDetails);
   }
-  if (result.operation==='count') await countReview(record,id);
+  if (['count','zoned-count'].includes(result.operation)) await countReview(record,id);
   document.querySelectorAll('#result-list button').forEach(button=>button.classList.toggle('current',button.firstChild.textContent===result.title));
 }
 async function countReview(parent,id) {
@@ -371,7 +379,7 @@ async function countReview(parent,id) {
   details.append(el('summary','核对点计数分类'),el('a','下载点计数表',{className:'button small',href:`${recordPath(id)}/table`}),el('pre',JSON.stringify(data.summary,null,2)));
   for (const sample of data.points) {
     const form=el('form',null,{className:'sample-row'});
-    form.append(el('span',`#${sample.ordinal}`),field('判读','decision',{values:classes}),field('矿物类别','material',{value:sample.material||''}),el('button','保存',{type:'submit',className:'button small'}));
+    form.append(el('span',`#${sample.ordinal}${sample.zone?` · ${sample.zone}`:''}`),field('判读','decision',{values:classes}),field('矿物类别','material',{value:sample.material||''}),el('button','保存',{type:'submit',className:'button small'}));
     form.querySelector('select').value=sample.decision;
     form.addEventListener('submit',run(async event=>{
       event.preventDefault();

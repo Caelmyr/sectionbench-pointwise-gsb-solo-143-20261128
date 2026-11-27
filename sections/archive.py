@@ -97,7 +97,7 @@ def _add_result(package: Package, store: Store, ident: str, slide: str) -> dict:
     reviewed=[row for row in store.reviews(ident) if row["result_revision"]==record["revision"]]
     if reviewed:
         package.append(f"{prefix}/reviews.json",json_bytes(reviewed),"review")
-    if record["operation"]=="count":
+    if record["operation"] in ("count","zoned-count"):
         package.append(f"{prefix}/modal.json",json_bytes(store.sample_points(ident)),"review")
     for position,saved in enumerate(record["assets"].items(),1):
         name,item=saved
