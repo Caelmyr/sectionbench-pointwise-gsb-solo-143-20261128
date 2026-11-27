@@ -206,7 +206,9 @@ const editable = {
   profile:[['step','采样间距 px',4],['width','平行采样宽 px',1]],
   grain:[['minimum','最小颗粒像素',12]], porosity:[['minimum','最小孔隙像素',18]],
   count:[['step','格距 px',35]], extinction:[['radius','点读半径 px',4],['dark_limit','近暗判断值',0.2]],
-  'rim-survey':[['width','分析边带宽 px',8]], 'focus-sweep':[['cells','分格数',5]]
+  'rim-survey':[['width','分析边带宽 px',8]], 'focus-sweep':[['cells','分格数',5]],
+  'scratch-shift':[['dx_min','横移下限 px',-60],['dx_max','横移上限 px',60],['dy_min','纵移下限 px',-60],
+    ['dy_max','纵移上限 px',60],['pair_tolerance','配对容差 px',3],['minimum_pairs','最少配对数',2]]
 };
 function configureTool() {
   const operation=$('tool').value;
@@ -250,6 +252,10 @@ function refreshParameters() {
   if (mode==='pair') {
     defaults.other=$('tool-fields').querySelector('[name=other]')?.value || '';
     if (operation==='alignment') defaults.ties=[{reference:middle,repeat:middle}];
+    if (operation==='scratch-shift') {
+      defaults.first_points=[{point:middle}];
+      defaults.second_points=[{point:middle}];
+    }
   }
   if (mode==='frames') {
     const selection=[...$('tool-fields').querySelectorAll('input[name=frame]:checked')];
@@ -290,6 +296,21 @@ async function makeMeasurement(event) {
     preview.scrollIntoView({behavior:'smooth',block:'nearest'});
   }
 }
+function probeStateText(state) {
+  return {observed:'全部有实证',partial:'部分缺证：范围内只拍到一部分',no_source:'范围内没有实拍证据',
+    unsupported:'该点缺少图像证据'}[state] || state;
+}
+function showProbe(output, data) {
+  output.replaceChildren();
+  if (data.mark_image) {
+    const figure=el('figure');
+    figure.append(el('img',null,{src:`/api/temp/${data.mark_image.digest}`,alt:data.mark_image.purpose || '回查标注图'}),
+      el('figcaption',`${data.mark_image.purpose || '回查标注图'}${data.state ? ` · ${probeStateText(data.state)}` : ''}`));
+    output.append(figure);
+  }
+  output.append(el('pre',JSON.stringify(data,null,2)));
+  output.hidden=false;
+}
 function renderReading(container,title,payload,assets,resultId=null,resultProbe=false) {
   container.replaceChildren(el('h2',title));
   const links=el('div',null,{className:'links'});
@@ -307,7 +328,7 @@ function renderReading(container,title,payload,assets,resultId=null,resultProbe=
       const image=el('img',null,{src:path,alt:file.purpose || file.name});
       if (resultProbe) image.addEventListener('click',run(async event => {
         const pt=pointFrom(event);
-        show(observed,await json(`${recordPath(resultId)}/point`,'POST',{point:pt}));
+        showProbe(observed,await json(`${recordPath(resultId)}/point`,'POST',{point:pt}));
       }));
       figure.append(image,el('figcaption',file.purpose || file.name));
       images.append(figure);
@@ -319,7 +340,7 @@ function renderReading(container,title,payload,assets,resultId=null,resultProbe=
   if (resultProbe) {
     const button=el('button','输入坐标回查原照',{type:'button',className:'button'});
     button.addEventListener('click',()=>dialog('成果像点回查',[field('像点 X','x',{type:'number',step:'any',required:true}),field('像点 Y','y',{type:'number',step:'any',required:true})],async data=>{
-      show(observed,await json(`${recordPath(resultId)}/point`,'POST',{point:[Number(data.get('x')),Number(data.get('y'))]}));
+      showProbe(observed,await json(`${recordPath(resultId)}/point`,'POST',{point:[Number(data.get('x')),Number(data.get('y'))]}));
     },'读取'));
     container.append(button);
   }
@@ -422,7 +443,7 @@ function connect() {
     if (state.tab!=='source') await listResults();
   }));
   $('photo').addEventListener('click',run(event=>{
-    if (state.points.length>=8) state.points=[];
+    if (state.points.length>=40) state.points=[];
     state.points.push(pointFrom(event));
     renderPoints();
     refreshParameters();

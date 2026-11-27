@@ -13,7 +13,6 @@ from .geometry import Point, Rect, Transform, fit_affine
 from .models import Selection
 from .raster import as_rgba, color_lab, font, gray, heat, read_pixels
 
-
 @dataclass(frozen=True)
 class Tie:
     first: Point
@@ -209,3 +208,267 @@ def direct_compare(main: View, other: View, args: dict) -> Reading:
             "positive":int(((difference>0)&changed).sum()),"negative":int(((difference<0)&changed).sum()),
             "delta":summary_array(difference[overlap]),"transform":tran.serial()}
     return Reading(report,{"image":Export.image(plane,"difference.png","有双实证的亮差")})
+
+
+# ---------------------------------------------------------------------------
+# 同场刻痕平移配准：两组原像点定一个纯平移，逐轴容差、一一配对
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ScratchMark:
+    point: Point
+    label: str
+
+    @classmethod
+    def read(cls, raw, size, role, i):
+        item=object_of(raw,f"{role}刻痕点")
+        point=Point.read(item.get("point",item),f"{role}刻痕点")
+        need(point.inside(*size),f"{role}刻痕点不能画出照片外")
+        return cls(point,str(item.get("name") or f"{role[0]}{i}")[:32])
+
+    def serial(self):
+        return {"point":self.point.serial(),"name":self.label}
+
+
+@dataclass(frozen=True)
+class ScratchPlan:
+    first: tuple[ScratchMark,...]
+    second: tuple[ScratchMark,...]
+    dx_limit: tuple[float,float]
+    dy_limit: tuple[float,float]
+    tolerance: float
+    minimum: int
+
+    @classmethod
+    def read(cls, args: dict, main: View, other: View) -> "ScratchPlan":
+        left=number(args.get("dx_min",-60),"横移下限",-5000,5000)
+        right=number(args.get("dx_max",60),"横移上限",-5000,5000)
+        top=number(args.get("dy_min",-60),"纵移下限",-5000,5000)
+        bottom=number(args.get("dy_max",60),"纵移上限",-5000,5000)
+        need(right>=left and bottom>=top,"每轴平移上限不得小于下限")
+        tol=number(args.get("pair_tolerance",3),"配对容差 px",1e-6,200)
+        minimum=whole(args.get("minimum_pairs",2),"最少配对数",1,60)
+        a_source=list_of(args.get("first_points"),"首扫刻痕点",1,36)
+        b_source=list_of(args.get("second_points"),"复扫刻痕点",1,36)
+        first=tuple(ScratchMark.read(item,main.size,"首扫",i) for i,item in enumerate(a_source,1))
+        second=tuple(ScratchMark.read(item,other.size,"复扫",i) for i,item in enumerate(b_source,1))
+        distinct=lambda marks,role: need(len({(round(m.point.x,9),round(m.point.y,9)) for m in marks})==len(marks),
+                                         f"{role}刻痕点不能重复")
+        distinct(first,"首扫"); distinct(second,"复扫")
+        need(minimum<=min(len(first),len(second)),"最少配对数超过任一组刻痕点数")
+        return cls(first,second,(left,right),(top,bottom),tol,minimum)
+
+
+@dataclass(frozen=True)
+class _Edge:
+    a: int
+    b: int
+    dx: float
+    dy: float
+    x_low: float
+    x_high: float
+    y_low: float
+    y_high: float
+
+    def deviation(self, tx: float, ty: float):
+        return max(abs(tx-self.dx),abs(ty-self.dy))
+
+
+def _candidate_edges(plan: ScratchPlan) -> list[_Edge]:
+    edges=[]
+    for i,mark_a in enumerate(plan.first):
+        for j,mark_b in enumerate(plan.second):
+            dx=mark_b.point.x-mark_a.point.x
+            dy=mark_b.point.y-mark_a.point.y
+            x_low=max(plan.dx_limit[0],dx-plan.tolerance)
+            x_high=min(plan.dx_limit[1],dx+plan.tolerance)
+            y_low=max(plan.dy_limit[0],dy-plan.tolerance)
+            y_high=min(plan.dy_limit[1],dy+plan.tolerance)
+            if x_low<=x_high and y_low<=y_high:
+                edges.append(_Edge(i,j,dx,dy,x_low,x_high,y_low,y_high))
+    return edges
+
+
+def _matching_at(edges: list[_Edge], tx: float, ty: float):
+    """固定平移点时，在逐轴容差满足的边里求最大一一匹配。"""
+    usable=[e for e in edges if e.x_low<=tx<=e.x_high and e.y_low<=ty<=e.y_high]
+    lefts=sorted({e.a for e in usable})
+    by_left={i:[e for e in usable if e.a==i] for i in lefts}
+    chosen={}
+    def augment(i, seen):
+        for edge in by_left[i]:
+            if edge.b in seen:
+                continue
+            seen.add(edge.b)
+            if edge.b not in chosen or augment(chosen[edge.b].a,seen):
+                chosen[edge.b]=edge
+                return True
+        return False
+    for i in lefts:
+        augment(i,set())
+    return list(chosen.values())
+
+
+def _solve_translation(plan: ScratchPlan, edges: list[_Edge]):
+    need(bool(edges),"没有任何刻痕对同时落在平移范围与配对容差内，找不到可用配对")
+    # 最优平移点必在某条候选边的实测位移坐标上：枚举这些角点即可覆盖最优解
+    candidates=sorted({(e.dx,e.dy) for e in edges})
+    best=None  # (配对数, 最差偏差取负优, 最差偏差, 平移, 匹配)
+    for tx,ty in candidates:
+        matched=_matching_at(edges,tx,ty)
+        if len(matched)<plan.minimum:
+            continue
+        worst=max(e.deviation(tx,ty) for e in matched)
+        if worst>plan.tolerance+1e-9:
+            continue
+        score=(len(matched),-worst)
+        if best is None or score>best[0]:
+            best=(score,worst,(tx,ty),matched)
+    need(best is not None,
+         f"找不到可用配对：满足平移范围、逐轴容差且最少 {plan.minimum} 对的共同平移不存在")
+    _,worst,(tx,ty),matched=best
+    return matched,(tx,ty),worst
+
+
+def _scratch_pairs(plan: ScratchPlan, matched: list[_Edge], tx: float, ty: float) -> list[dict]:
+    rows=[]
+    for edge in sorted(matched,key=lambda e:(e.a,e.b)):
+        a=plan.first[edge.a]
+        b=plan.second[edge.b]
+        rows.append({"first":a.serial(),"second":b.serial(),
+                     "measured_dx":round(edge.dx,6),"measured_dy":round(edge.dy,6),
+                     "residual_dx":round(tx-edge.dx,6),"residual_dy":round(ty-edge.dy,6),
+                     "worst_axis_error":round(edge.deviation(tx,ty),6)})
+    return rows
+
+
+def _scratch_artwork(main: View, other: View, plan: ScratchPlan, matched: list[_Edge],
+                     tx: float, ty: float) -> Image.Image:
+    base=main.full_plane(True).rgb
+    repeat=other.full_plane(True).rgb
+    gap=24
+    canvas=Image.new("RGB",(base.shape[1]*2+gap,max(base.shape[0],repeat.shape[0])),(38,43,35))
+    canvas.paste(Image.fromarray(base.astype(np.uint8),"RGB"),(0,0))
+    offset_x=base.shape[1]+gap
+    canvas.paste(Image.fromarray(repeat.astype(np.uint8),"RGB"),(offset_x,0))
+    draw=ImageDraw.Draw(canvas)
+    palette=("#e8c069","#9fd0c8","#d79ac2","#b6d06e","#8fb3e6","#e29a78","#c2b0e8","#7fc98f")
+    for rank,edge in enumerate(sorted(matched,key=lambda e:(e.a,e.b))):
+        color=palette[rank%len(palette)]
+        a=plan.first[edge.a].point
+        b=plan.second[edge.b].point
+        for x,y in ((a.x,a.y),(offset_x+b.x,b.y)):
+            draw.ellipse((x-6,y-6,x+6,y+6),outline=color,width=2)
+            draw.line((x-9,y,x+9,y),fill=color,width=1)
+            draw.line((x,y-9,x,y+9),fill=color,width=1)
+        draw.text((a.x+8,a.y-16),str(rank+1),fill=color,font=font(12))
+        draw.text((offset_x+b.x+8,b.y-16),str(rank+1),fill=color,font=font(12))
+    draw.text((8,6),f"首扫 {main.record.get('title','')}",fill="#f2f3e6",font=font(13))
+    draw.text((offset_x+8,6),f"复扫 {other.record.get('title','')}  平移 dx={tx:.3f} dy={ty:.3f}",
+              fill="#f2f3e6",font=font(13))
+    return canvas
+
+
+def _pairs_csv(rows: list[dict]) -> Export:
+    out=StringIO(newline="")
+    writer=csv.writer(out)
+    writer.writerow(["pair","first_name","first_x","first_y","second_name","second_x","second_y",
+                     "measured_dx","measured_dy","residual_dx","residual_dy","worst_axis_error"])
+    for i,row in enumerate(rows,1):
+        writer.writerow([i,row["first"]["name"],row["first"]["point"]["x"],row["first"]["point"]["y"],
+                         row["second"]["name"],row["second"]["point"]["x"],row["second"]["point"]["y"],
+                         row["measured_dx"],row["measured_dy"],row["residual_dx"],row["residual_dy"],
+                         row["worst_axis_error"]])
+    return Export(out.getvalue().encode(),"text/csv","scratch-pairs.csv","采用刻痕配对及逐轴残差")
+
+
+def scratch_shift(main: View, other: View, args: dict) -> Reading:
+    plan=ScratchPlan.read(args,main,other)
+    edges=_candidate_edges(plan)
+    matched,(tx,ty),worst=_solve_translation(plan,edges)
+    pairs=_scratch_pairs(plan,matched,tx,ty)
+    dx_values=[row["measured_dx"] for row in pairs]
+    dy_values=[row["measured_dy"] for row in pairs]
+    report={"repeat":other.identity,"method":"scratch_translation",
+            "shift":{"dx":round(tx,6),"dy":round(ty,6)},
+            "shift_limits":{"dx":list(plan.dx_limit),"dy":list(plan.dy_limit)},
+            "pair_tolerance":plan.tolerance,"minimum_pairs":plan.minimum,
+            "candidate_pairs":len(edges),"accepted_pairs":len(pairs),
+            "worst_axis_error":round(worst,6),
+            "displacement_bounds":{"dx":[min(dx_values),max(dx_values)],
+                                   "dy":[min(dy_values),max(dy_values)]},
+            "pairs":pairs}
+    artwork=_scratch_artwork(main,other,plan,matched,tx,ty)
+    return Reading(report,{"image":Export.image(artwork,"scratch-shift.png","同场刻痕平移配准图"),
+                           "pairs":_pairs_csv(pairs)})
+
+
+def scratch_point_check(main: View, other: View, report: dict, raw) -> dict:
+    point=Point.read(raw.get("point",raw),"成果像点")
+    need(point.inside(*main.size),"点在首扫照片之外")
+    bounds=report["displacement_bounds"]
+    dx_low,dx_high=bounds["dx"]
+    dy_low,dy_high=bounds["dy"]
+    target=Rect(max(0,int(np.floor(point.x+dx_low))),
+                max(0,int(np.floor(point.y+dy_low))),
+                min(other.size[0],int(np.ceil(point.x+dx_high))+1),
+                min(other.size[1],int(np.ceil(point.y+dy_high))+1))
+    answer={"point":point.serial(),
+            "search_rect":target.serial(),
+            "displacement_bounds":{"dx":[round(dx_low,6),round(dx_high,6)],
+                                   "dy":[round(dy_low,6),round(dy_high,6)]},
+            "repeat_scan":other.identity}
+    if target.width<=0 or target.height<=0:
+        answer.update({"state":"no_source","observed":[],"observed_pixels":0,"search_pixels":0,
+                       "available_fraction":0.0})
+        return answer,_probe_artwork(other,target,[],point,"no_source")
+    tile=other.plane(Selection(target,(),True))
+    observed=[]
+    ys,xs=np.nonzero(tile.where)
+    for local_x,local_y in zip(xs,ys):
+        observed.append({"x":target.left+int(local_x),"y":target.top+int(local_y)})
+    total=target.area
+    count=len(observed)
+    if count==0:
+        state="no_source"
+    elif count==total:
+        state="observed"
+    else:
+        state="partial"
+    answer.update({"state":state,"observed":observed,"observed_pixels":count,
+                   "search_pixels":total,"available_fraction":round(count/total,6)})
+    artwork=_probe_artwork(other,target,observed,point,state)
+    return answer,artwork
+
+
+def _probe_artwork(other: View, target: Rect, observed: list[dict], point: Point, state: str) -> Image.Image:
+    tile=other.full_plane(True)
+    image=Image.fromarray(tile.rgb.astype(np.uint8),"RGB").convert("RGBA")
+    overlay=Image.new("RGBA",image.size,(0,0,0,0))
+    pen=ImageDraw.Draw(overlay)
+    outline={"observed":"#8fd17a","partial":"#e6b85c","no_source":"#e07a6e"}[state]
+    # 零宽/零高（范围整体落在照片外）时退化为照片边缘上的一个最小标记框
+    left=min(max(target.left,0),max(other.size[0]-1,0))
+    top=min(max(target.top,0),max(other.size[1]-1,0))
+    right=max(left,min(max(target.right-1,left),other.size[0]-1))
+    bottom=max(top,min(max(target.bottom-1,top),other.size[1]-1))
+    pen.rectangle((left,top,right,bottom),outline=outline,width=2)
+    for item in observed:
+        x,y=item["x"],item["y"]
+        pen.point((x,y),fill=(143,209,122,255))
+    if state=="partial":
+        missing=np.ones((target.height,target.width),dtype=bool)
+        for item in observed:
+            missing[item["y"]-target.top,item["x"]-target.left]=False
+        yy,xx=np.nonzero(missing)
+        overlay_arr=np.asarray(overlay).copy()
+        overlay_arr[target.top+yy,target.left+xx]=[224,122,110,190]
+        overlay=Image.fromarray(overlay_arr,"RGBA")
+        pen=ImageDraw.Draw(overlay)
+    label={"observed":"范围内全部有实证","partial":"部分缺证：范围内只拍到一部分",
+           "no_source":"范围内没有实拍证据"}[state]
+    text_x=min(max(left+3,2),max(other.size[0]-160,2))
+    text_y=min(max(top-14,2),max(other.size[1]-16,2))
+    pen.text((text_x,text_y),label,fill=outline,font=font(12),
+             stroke_width=1,stroke_fill=(20,26,22,235))
+    return Image.alpha_composite(image,overlay).convert("RGB")
