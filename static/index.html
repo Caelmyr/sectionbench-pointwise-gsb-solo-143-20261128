@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>SectionBench · 岩片显微台</title>
+  <link rel="stylesheet" href="/static/section.css">
+  <script defer src="/static/section.js"></script>
+</head>
+<body>
+<header class="masthead"><div class="brand"><span class="monogram" aria-hidden="true">◈</span><span><strong>岩片显微台</strong><small>SECTIONBENCH</small></span></div><nav aria-label="工作台">
+<button class="nav active" data-tab="source">原照工作台</button><button class="nav" data-tab="results">复核成果</button><button class="nav" data-tab="archives">交接归档</button></nav><button type="button" id="training" class="outline">打开合成训练片</button></header>
+<main class="layout">
+  <aside class="shelf" aria-label="岩片馆藏">
+    <div class="panel-head"><h2>岩片馆藏</h2><button type="button" class="icon" id="create" aria-label="登记岩片" title="登记岩片">＋</button></div>
+    <label class="search"><span class="sr">搜索岩片</span><input id="find" type="search" placeholder="搜索编号或名称"></label>
+    <div id="shelves" class="shelves"></div>
+    <section id="photos-panel" hidden>
+      <div class="panel-head one-line"><h2>视野原照</h2><button type="button" class="icon" id="add-photo" aria-label="导入显微原照" title="导入显微原照">＋</button></div>
+      <div id="thumbnails" class="thumbnails"></div>
+    </section>
+  </aside>
+  <div class="main-column">
+    <header class="heading"><div class="eyebrow" id="inventory">馆藏工作区</div><h1 id="slide-title">打开一张岩片</h1><p id="slide-info">登记岩片，或打开带有单偏与正交偏光练习图的合成训练片。</p></header>
+    <section id="source" class="tab">
+      <div id="source-empty" class="empty card"><span aria-hidden="true">◇</span><h2>准备显微原照</h2><p>可导入单偏光、正交偏光及同一视野的复扫图。</p><button type="button" class="primary" id="empty-action">打开合成训练片</button></div>
+      <div id="bench" hidden>
+        <article class="card studio">
+          <div class="panel-head"><div><h2 id="photo-title"></h2><p id="photo-info" class="subtle"></p></div><a id="original" class="button small" href="#">下载原文件</a></div>
+          <div class="image-mat"><div id="photo-layer"><img id="photo" alt="当前显微视野"><div id="overlay" aria-hidden="true"></div></div></div>
+          <div class="image-foot"><span id="selection">点击照片记录像点，第二点可圈出窗口</span><button type="button" id="clear-points" class="plain">清除像点</button></div>
+          <div class="utility"><button type="button" class="button" id="probe">读取像点</button><button type="button" class="button" id="scale">登记标尺</button><button type="button" class="button" id="mark">标注窗口</button><button type="button" class="button" id="audit">核验原文件</button></div>
+          <output id="quick" hidden></output>
+        </article>
+        <article class="card tool-card"><div class="panel-head"><div><h2>测量工具</h2><p class="subtle" id="tool-help"></p></div></div>
+          <form id="measurement">
+            <label>工具 <select name="operation" id="tool"></select></label>
+            <label>成果名 <input id="result-title" name="title" maxlength="90" placeholder="默认使用工具名称"></label>
+            <div id="tool-fields" class="tool-fields"></div>
+            <details class="advanced"><summary>测量参数</summary><textarea id="params" aria-label="测量参数 JSON" rows="9" spellcheck="false"></textarea></details>
+            <div class="form-actions"><button type="submit" data-save="false" class="button">预览</button><button type="submit" data-save="true" class="primary">测量并保存</button></div>
+          </form>
+        </article>
+        <article id="preview" class="card analysis" hidden></article>
+      </div>
+    </section>
+    <section id="results" class="tab" hidden><div id="result-list" class="result-list"></div><article id="record" class="card analysis" hidden></article></section>
+    <section id="archives" class="tab" hidden>
+      <article class="card form-card"><h2>生成交接 ZIP</h2><form id="pack"><div id="pack-results" class="checks"></div><label><input type="checkbox" name="originals" checked> 随附原照片</label><button type="submit" class="primary">下载交接 ZIP</button></form></article>
+      <article class="card form-card"><h2>检验收到的交接 ZIP</h2><form id="verify"><label>选择交接包<input type="file" name="package" accept=".zip" required></label><button type="submit" class="button">核对清单与实物文件</button></form><output id="receipt" hidden></output></article>
+    </section>
+  </div>
+</main>
+<dialog id="dialog"><div class="panel-head"><h2 id="dialog-title"></h2><button type="button" id="close-dialog" class="icon" aria-label="关闭表单">×</button></div><form id="dialog-form" method="dialog"><div id="dialog-fields"></div><button type="submit" class="primary" id="dialog-submit">保存</button></form></dialog>
+<div id="status" role="status" aria-live="polite"></div>
+</body>
+</html>

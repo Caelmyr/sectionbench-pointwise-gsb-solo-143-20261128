@@ -1,0 +1,16 @@
+name: sectionbench146
+services:
+  section:
+    image: solo146-sectionbench:local
+    build: .
+    network_mode: bridge
+    ports:
+      - "127.0.0.1:${SECTIONBENCH_PORT:-18446}:8080"
+    volumes:
+      - microscope-vault:/data
+    environment:
+      SECTIONS_DATA: /data
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+volumes:
+  microscope-vault:
