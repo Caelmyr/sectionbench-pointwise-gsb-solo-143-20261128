@@ -206,6 +206,7 @@ const editable = {
   profile:[['step','采样间距 px',4],['width','平行采样宽 px',1]],
   grain:[['minimum','最小颗粒像素',12]], porosity:[['minimum','最小孔隙像素',18]],
   count:[['step','格距 px',35]], extinction:[['radius','点读半径 px',4],['dark_limit','近暗判断值',0.2]],
+  'extinction-pair':[['min_thickness','带最低厚度 px',3],['dark_limit','暗照亮度上限',0.2],['bright_gap','同像点最小亮差',0.15],['radius','点读半径 px',2]],
   'rim-survey':[['width','分析边带宽 px',8]], 'focus-sweep':[['cells','分格数',5]]
 };
 function configureTool() {
@@ -219,7 +220,7 @@ function configureTool() {
   const fields=(editable[operation]||[]).map(([key,label,value])=>field(label,key,{type:'number',value,step:'any',className:'tool-number'}));
   if (tool.input==='pair') fields.unshift(field('对照原照','other',{values:Object.fromEntries(others.map(row=>[row.id,row.title])),className:'pair-select'}));
   if (tool.input==='frames') {
-    const available = state.slide.views.filter(row=>!['extinction','polar-contrast'].includes(operation)||row.lighting==='xpl');
+    const available = state.slide.views.filter(row=>!['extinction','extinction-pair','polar-contrast'].includes(operation)||row.lighting==='xpl');
     const element=el('div',null,{className:'checks frame-picks'});
     for (const row of available) {
       const input=el('input',null,{type:'checkbox',name:'frame',value:row.id,checked:operation==='focus-sweep'||row.field===scan.field});

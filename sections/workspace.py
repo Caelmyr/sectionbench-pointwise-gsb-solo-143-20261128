@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Callable
 import numpy as np
 
-from . import aberration, archive, boundaries, chromatics, counting, illumination, mapping, modal_regions
+from . import aberration, archive, boundaries, band, chromatics, counting, illumination, mapping, modal_regions
 from . import montage, morphometry, orientation, particles, polar, preparation, profiles, radial, registration, resolution, spectrum
 from .common import Asset, Page, Problem, Revision, digest, key, list_of, need, object_of, option, string
 from .context import Reading, View, sample_point
@@ -58,6 +58,7 @@ TOOLS={
  "alignment":Tool("同场刻痕配准","比对","用原照对应点拟合、比色及像点回查",registration.compare,"pair",True),
  "light-difference":Tool("复扫亮度对照","比对","手填原像位移，分别统计可共同读到的亮度",registration.direct_compare,"pair",True),
  "extinction":Tool("转台消光曲线","比对","同一岩粒在多个实拍转台角的亮度和消光角",polar.extinction,"frames",True),
+ "extinction-pair":Tool("转台暗亮对选带","比对","按暗照上限与最小亮差选一对原照，找贯通等厚实拍带并支持像点回查",band.band_pair,"frames",True),
  "polar-contrast":Tool("偏光转台叠图","比对","读转台多角的局部动态强度",polar.stage_composite,"frames"),
  "mosaic":Tool("显微多场拼览","输出","布局、实照覆盖、重叠和回查",mapping.mosaic,"photos",True),
  "board":Tool("实尺复核拼页","输出","复核板原照出处，PNG及带量尺PDF",montage.board,"panes",True),
@@ -250,6 +251,8 @@ class Workspace:
             return mapping.map_point(record["payload"],views,point)
         if action=="extinction":
             return polar.extinction_probe(main,views,record["settings"],point)
+        if action=="extinction-pair":
+            return band.band_probe(main,views,record["settings"],record["payload"],point)
         return registration.point_check(main,views[record["settings"]["other"]],record["payload"],point.serial())
 
     def result_review(self,ident: str,raw: dict) -> dict:
